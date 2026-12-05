@@ -1,0 +1,7 @@
+node_modules/
+main.js
+plugin/main.js
+server/mdrelay
+mdrelay-linux-*
+.DS_Store
+*.log

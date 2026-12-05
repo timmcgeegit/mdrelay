@@ -1,0 +1,10 @@
+{
+  "id": "mdrelay",
+  "name": "mdrelay",
+  "version": "0.1.0",
+  "minAppVersion": "1.5.0",
+  "description": "Self-hosted, Git-backed Markdown sync with Ed25519-signed actor attribution and 3-way merge.",
+  "author": "Tim McGee",
+  "authorUrl": "https://github.com/timmcgeegit",
+  "isDesktopOnly": false
+}

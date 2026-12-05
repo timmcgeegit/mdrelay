@@ -1,0 +1,42 @@
+.mdrelay-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.mdrelay-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+.mdrelay-history-item {
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+
+.mdrelay-history-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.85em;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+
+.mdrelay-history-actor {
+  font-weight: 600;
+  color: var(--text-normal);
+}
+
+.mdrelay-history-badge {
+  font-size: 0.78em;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--background-modifier-success);
+  color: var(--text-on-accent);
+  margin-left: 6px;
+}
