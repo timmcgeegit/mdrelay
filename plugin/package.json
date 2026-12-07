@@ -1,6 +1,6 @@
 {
   "name": "mdrelay-obsidian-plugin",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Offline-first Git-backed Markdown sync plugin for mdrelay (Desktop + iOS) with Ed25519 actor signing.",
   "main": "main.js",
   "scripts": {
