@@ -40,3 +40,40 @@
   color: var(--text-on-accent);
   margin-left: 6px;
 }
+
+.mdrelay-mount-card {
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  background: var(--background-secondary);
+}
+
+.mdrelay-mount-card .setting-item:first-child {
+  border-top: none;
+  padding-top: 0;
+}
+
+.mdrelay-mount-error {
+  color: var(--text-error);
+  background: var(--background-modifier-error-hover);
+  border: 1px solid var(--background-modifier-error);
+  border-radius: 6px;
+  padding: 6px 10px;
+  margin-bottom: 10px;
+  font-size: 0.85em;
+  line-height: 1.4;
+}
+
+.mdrelay-mount-overrides {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--background-modifier-border);
+}
+
+.mdrelay-mount-overrides summary {
+  cursor: pointer;
+  color: var(--text-muted);
+  font-size: 0.9em;
+  margin-bottom: 6px;
+}

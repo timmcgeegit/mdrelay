@@ -242,3 +242,186 @@ func TestThreeWayMergeAndConflictCopy(t *testing.T) {
 		t.Fatalf("unexpected latest history entry: %+v", hist.History[0])
 	}
 }
+
+func TestMultiVaultACLIsolation(t *testing.T) {
+	vaultDir := t.TempDir()
+	familyDir := t.TempDir()
+
+	pubPrimary, privPrimary, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubFamily, privFamily, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Pre-populate files in both vaults, including denied _agents/ paths in space-family
+	if err := os.WriteFile(filepath.Join(vaultDir, "private.md"), []byte("primary only\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(familyDir, "_agents", "nested"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(familyDir, "_agents", "BRIEF.md"), []byte("internal brief\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(familyDir, "_agents", "nested", "secret.md"), []byte("internal secret\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(familyDir, "welcome.md"), []byte("# Family Space\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := &Config{
+		Listen:          "127.0.0.1:0",
+		MaxBodyMB:       10,
+		MaxClockSkewSec: 300,
+		Vaults: []VaultConfig{
+			{ID: "vault", Path: vaultDir, GitAutoCommit: true},
+			{ID: "space-family", Path: familyDir, GitAutoCommit: true},
+		},
+		Actors: []ActorConfig{
+			{
+				ID:          "primary-laptop",
+				Name:        "Primary Laptop",
+				Email:       "primary@mdrelay.local",
+				PublicKey:   base64.StdEncoding.EncodeToString(pubPrimary),
+				pubKeyBytes: pubPrimary,
+				Vaults: map[string]VaultACL{
+					"vault": {Allow: []string{"**"}},
+				},
+			},
+			{
+				ID:          "family-phone",
+				Name:        "Family Phone",
+				Email:       "family-phone@mdrelay.local",
+				PublicKey:   base64.StdEncoding.EncodeToString(pubFamily),
+				pubKeyBytes: pubFamily,
+				Vaults: map[string]VaultACL{
+					"space-family": {
+						Allow: []string{"**"},
+						Deny:  []string{"_agents/**"},
+					},
+				},
+			},
+		},
+	}
+
+	srv, err := NewServer(cfg)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	ts := httptest.NewServer(srv.Routes())
+	t.Cleanup(ts.Close)
+
+	// 1. family-phone can sync normal files in space-family (PUT, GET, manifest, history, DELETE)
+	putURI := "/v1/space-family/file?path=" + url.QueryEscape("meals/dinner.md")
+	dinnerBody := []byte("# Tacos\n")
+	resp := signedDo(t, ts, privFamily, "family-phone", "PUT", putURI, dinnerBody, "")
+	if resp.StatusCode != 200 {
+		raw, _ := io.ReadAll(resp.Body)
+		t.Fatalf("expected 200 PUT normal file in space-family, got %d: %s", resp.StatusCode, string(raw))
+	}
+	var putRes PutResult
+	_ = json.NewDecoder(resp.Body).Decode(&putRes)
+	resp.Body.Close()
+
+	resp = signedDo(t, ts, privFamily, "family-phone", "GET", putURI, nil, "")
+	if resp.StatusCode != 200 {
+		t.Fatalf("expected 200 GET normal file in space-family, got %d", resp.StatusCode)
+	}
+	gotBody, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !bytes.Equal(gotBody, dinnerBody) {
+		t.Fatalf("unexpected body: %q", string(gotBody))
+	}
+
+	// 2. Manifest on space-family lists normal files and excludes all _agents/** files
+	resp = signedDo(t, ts, privFamily, "family-phone", "GET", "/v1/space-family/manifest", nil, "")
+	if resp.StatusCode != 200 {
+		t.Fatalf("expected 200 manifest on space-family, got %d", resp.StatusCode)
+	}
+	var mf struct {
+		Vault string     `json:"vault"`
+		Files []FileMeta `json:"files"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&mf)
+	resp.Body.Close()
+	if mf.Vault != "space-family" {
+		t.Fatalf("expected vault space-family, got %q", mf.Vault)
+	}
+	seen := map[string]bool{}
+	for _, f := range mf.Files {
+		seen[f.Path] = true
+		if strings.HasPrefix(f.Path, "_agents/") || f.Path == "_agents" {
+			t.Fatalf("manifest leaked denied path: %s", f.Path)
+		}
+	}
+	if !seen["welcome.md"] || !seen["meals/dinner.md"] {
+		t.Fatalf("expected welcome.md and meals/dinner.md in manifest, got %+v", mf.Files)
+	}
+
+	// 3. family-phone cannot read, write, delete, or view history for _agents/** files
+	deniedPaths := []string{
+		"_agents/BRIEF.md",
+		"_agents/nested/secret.md",
+		"./_agents/BRIEF.md",
+	}
+	for _, p := range deniedPaths {
+		q := url.QueryEscape(p)
+		for _, method := range []string{"GET", "PUT", "DELETE"} {
+			var body []byte
+			if method == "PUT" {
+				body = []byte("blocked")
+			}
+			resp = signedDo(t, ts, privFamily, "family-phone", method, "/v1/space-family/file?path="+q, body, "")
+			resp.Body.Close()
+			if resp.StatusCode != 403 {
+				t.Fatalf("expected 403 for %s %s, got %d", method, p, resp.StatusCode)
+			}
+		}
+		resp = signedDo(t, ts, privFamily, "family-phone", "GET", "/v1/space-family/history?path="+q, nil, "")
+		resp.Body.Close()
+		if resp.StatusCode != 403 {
+			t.Fatalf("expected 403 for history %s, got %d", p, resp.StatusCode)
+		}
+	}
+
+	// 4. family-phone is denied on the first vault ("vault") across all endpoints
+	vaultChecks := []struct {
+		method string
+		uri    string
+		body   []byte
+	}{
+		{"GET", "/v1/vault/manifest", nil},
+		{"GET", "/v1/vault/file?path=private.md", nil},
+		{"PUT", "/v1/vault/file?path=intrusion.md", []byte("nope")},
+		{"DELETE", "/v1/vault/file?path=private.md", nil},
+		{"GET", "/v1/vault/history?path=private.md", nil},
+	}
+	for _, tc := range vaultChecks {
+		resp = signedDo(t, ts, privFamily, "family-phone", tc.method, tc.uri, tc.body, "")
+		resp.Body.Close()
+		if resp.StatusCode != 403 {
+			t.Fatalf("expected 403 on primary vault for family-phone (%s %s), got %d", tc.method, tc.uri, resp.StatusCode)
+		}
+	}
+
+	// 5. primary-laptop is conversely denied on space-family
+	resp = signedDo(t, ts, privPrimary, "primary-laptop", "GET", "/v1/space-family/manifest", nil, "")
+	resp.Body.Close()
+	if resp.StatusCode != 403 {
+		t.Fatalf("expected 403 for primary-laptop on space-family, got %d", resp.StatusCode)
+	}
+
+	// 6. family-phone can delete normal file on space-family and empty parent dir is pruned
+	resp = signedDo(t, ts, privFamily, "family-phone", "DELETE", putURI, nil, putRes.SHA256)
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("expected 200 DELETE normal file in space-family, got %d", resp.StatusCode)
+	}
+	if _, err := os.Stat(filepath.Join(familyDir, "meals")); !os.IsNotExist(err) {
+		t.Fatalf("expected empty parent dir 'meals' to be pruned on server, stat err=%v", err)
+	}
+}

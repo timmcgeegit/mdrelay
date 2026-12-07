@@ -5,7 +5,8 @@
   "main": "main.js",
   "scripts": {
     "build": "node esbuild.config.mjs production",
-    "dev": "node esbuild.config.mjs"
+    "dev": "node esbuild.config.mjs",
+    "test": "node --test test/*.test.ts"
   },
   "dependencies": {
     "@noble/ed25519": "^2.2.3",
